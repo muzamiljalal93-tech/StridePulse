@@ -54,13 +54,13 @@ export function usePushNotifications() {
           if (reg) {
             await reg.showNotification(title, {
               body,
-              icon: '/pwa-192x192.png',
-              badge: '/pwa-192x192.png',
+              icon: './pwa-192x192.png',
+              badge: './pwa-192x192.png',
             });
             return true;
           }
         }
-        new Notification(title, { body, icon: '/pwa-192x192.png' });
+        new Notification(title, { body, icon: './pwa-192x192.png' });
         return true;
       } catch {
         return false;

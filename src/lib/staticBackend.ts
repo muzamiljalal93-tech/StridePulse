@@ -461,7 +461,11 @@ export function handleStaticApiRequest<T>(path: string, options: RequestInit = {
     return { ok: true } as T;
   }
 
-  if (cleanPath === '/api/community') {
+  if (cleanPath === '/api/social/feed' || cleanPath === '/api/community') {
+    return { posts: state.posts } as T;
+  }
+
+  if (cleanPath === '/api/social/leaderboard') {
     const leaderboard: LeaderboardEntry[] = state.users.map((u, idx) => ({
       id: u.id,
       name: u.name,
@@ -474,10 +478,10 @@ export function handleStaticApiRequest<T>(path: string, options: RequestInit = {
       active_days: idx === 0 ? 5 : 6,
       is_friend: 1,
     }));
-    return { posts: state.posts, leaderboard } as T;
+    return { leaderboard } as T;
   }
 
-  if (cleanPath === '/api/community/posts' && method === 'POST') {
+  if ((cleanPath === '/api/social/posts' || cleanPath === '/api/community/posts') && method === 'POST') {
     if (!activeUser) throw new Error('Please sign in first.');
     const post: SocialPost = {
       id: `post_${Date.now().toString(36)}`,
@@ -497,7 +501,11 @@ export function handleStaticApiRequest<T>(path: string, options: RequestInit = {
     return { post } as T;
   }
 
-  if (cleanPath.startsWith('/api/community/posts/') && cleanPath.endsWith('/cheer') && method === 'POST') {
+  if (
+    (cleanPath.startsWith('/api/social/posts/') || cleanPath.startsWith('/api/community/posts/')) &&
+    cleanPath.endsWith('/cheer') &&
+    method === 'POST'
+  ) {
     const id = cleanPath.split('/')[4];
     let cheered = true;
     state.posts = state.posts.map((p) => {
@@ -511,6 +519,31 @@ export function handleStaticApiRequest<T>(path: string, options: RequestInit = {
     });
     saveState(state);
     return { cheered } as T;
+  }
+
+  if (cleanPath === '/api/social/friends' && method === 'POST') {
+    const handle = String(body.handle || '').trim().replace(/^@/, '').toLowerCase();
+    const found = state.users.find((u) => u.handle.toLowerCase() === handle) || state.users[1];
+    return { friend: { name: found.name, handle: found.handle } } as T;
+  }
+
+  if (cleanPath === '/api/wearables/ble-sample' && method === 'POST') {
+    if (!activeUser) throw new Error('Please sign in first.');
+    const bpm = Number(body.bpm || 72);
+    state.hrSamples.unshift({
+      id: `hr_${Date.now().toString(36)}`,
+      user_id: activeUser.id,
+      bpm,
+      zone: bpm < 115 ? 'Zone 1 · Warm-up' : bpm < 145 ? 'Zone 2–3 · Aerobic' : 'Zone 4 · Threshold',
+      source: 'BLE Sensor',
+      recorded_at: nowIso,
+    });
+    saveState(state);
+    return { ok: true } as T;
+  }
+
+  if (cleanPath === '/api/wearables/apple-health/import' && method === 'POST') {
+    return { importedCount: 1 } as T;
   }
 
   if (cleanPath === '/api/payments/upi/config') {

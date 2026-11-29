@@ -25,7 +25,10 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   }
   headers.set('X-Requested-With', 'StridePulse');
 
-  const apiUrl = path.startsWith('/') ? `.${path}` : path;
+  const apiUrl =
+    typeof window !== 'undefined' && path.startsWith('/') && window.location.pathname.endsWith('/')
+      ? `.${path}`
+      : path;
   let response: Response;
   try {
     response = await fetch(apiUrl, {
