@@ -20,7 +20,7 @@ interface AdminPanelViewProps {
   onBackToApp?: () => void;
 }
 
-type AdminSection = 'overview' | 'users' | 'moderation';
+type AdminSection = 'overview' | 'users' | 'upi' | 'moderation';
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   isAdminUnlocked,
@@ -46,12 +46,18 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [inspectedUser, setInspectedUser] = useState<AdminUserDetail | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
 
+  // Merchant UPI Config Form
+  const [merchantVpa, setMerchantVpa] = useState('');
+  const [merchantName, setMerchantName] = useState('StridePulse');
+
   const loadOverview = useCallback(async () => {
     if (!isAdminUnlocked) return;
     setLoading(true);
     try {
       const data = await apiRequest<AdminOverview>('/api/admin/overview');
       setOverview(data);
+      setMerchantVpa(data.upiMerchant.vpa);
+      setMerchantName(data.upiMerchant.name);
     } catch (err) {
       setActionMsg(err instanceof Error ? err.message : 'Unable to load admin metrics.');
     } finally {
@@ -113,6 +119,31 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     await apiRequest(`/api/admin/posts/${postId}`, { method: 'DELETE' });
     await loadOverview();
     setActionMsg('Community post removed.');
+  };
+
+  const handleSaveMerchantUpi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionMsg('');
+    try {
+      await apiRequest('/api/admin/upi/config', {
+        method: 'PATCH',
+        body: JSON.stringify({ vpa: merchantVpa, name: merchantName }),
+      });
+      await loadOverview();
+      setActionMsg('Merchant UPI receiving details updated.');
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : 'Could not save UPI settings.');
+    }
+  };
+
+  const handleUpdateUpiPayment = async (paymentId: string, status: 'confirmed' | 'flagged') => {
+    setActionMsg('');
+    await apiRequest(`/api/admin/upi/payments/${paymentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    await loadOverview();
+    setActionMsg(`UPI transaction marked as ${status}.`);
   };
 
   const filteredUsers = useMemo(() => {
@@ -260,6 +291,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               [
                 ['overview', 'Overview'],
                 ['users', `Users (${overview?.users.length ?? 0})`],
+                ['upi', `UPI Billing (${overview?.upiPayments.length ?? 0})`],
                 ['moderation', `Moderation (${overview?.recentPosts.length ?? 0})`],
               ] as const
             ).map(([key, label]) => (
@@ -600,6 +632,158 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </table>
               </div>
             </section>
+          )}
+
+          {section === 'upi' && (
+            <div className="space-y-6">
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      Receiving Merchant UPI Configuration
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      All user QR codes and GPay/PhonePe/Paytm/BHIM deep links route payments to this UPI ID.
+                    </p>
+                  </div>
+                  {overview.upiMerchant.envLocked && (
+                    <span className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300">
+                      Locked via UPI_MERCHANT_VPA env
+                    </span>
+                  )}
+                </div>
+
+                <form onSubmit={handleSaveMerchantUpi} className="mt-4 grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="admin-upi-vpa" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Merchant UPI ID (VPA)
+                    </label>
+                    <input
+                      id="admin-upi-vpa"
+                      type="text"
+                      required
+                      disabled={overview.upiMerchant.envLocked}
+                      value={merchantVpa}
+                      onChange={(e) => setMerchantVpa(e.target.value)}
+                      placeholder="merchant@okaxis"
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs text-slate-900 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="admin-upi-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Payee Display Name
+                    </label>
+                    <input
+                      id="admin-upi-name"
+                      type="text"
+                      required
+                      disabled={overview.upiMerchant.envLocked}
+                      value={merchantName}
+                      onChange={(e) => setMerchantName(e.target.value)}
+                      placeholder="StridePulse"
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="submit"
+                      disabled={overview.upiMerchant.envLocked}
+                      className="min-h-[42px] w-full rounded-xl bg-sky-600 px-4 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                    >
+                      Save Merchant UPI
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                  UPI Payment Ledger ({overview.upiPayments.length})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Verify 12-digit UTR numbers submitted by subscribers or flag invalid entries.
+                </p>
+
+                {overview.upiPayments.length === 0 ? (
+                  <p className="mt-6 text-sm text-slate-500">No UPI payments recorded yet.</p>
+                ) : (
+                  <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Ref &amp; UTR</th>
+                          <th className="px-4 py-3 font-medium">Athlete</th>
+                          <th className="px-4 py-3 font-medium">Plan &amp; App</th>
+                          <th className="px-4 py-3 text-right font-medium">Amount</th>
+                          <th className="px-4 py-3 font-medium">Status</th>
+                          <th className="px-4 py-3 text-right font-medium">Review</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {overview.upiPayments.map((p) => (
+                          <tr key={p.id}>
+                            <td className="px-4 py-3">
+                              <p className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                                {p.transaction_ref}
+                              </p>
+                              <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                UTR: {p.utr_number || 'Awaiting UTR'}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-slate-900 dark:text-slate-100">{p.user_name}</p>
+                              <p className="text-slate-500 dark:text-slate-400">
+                                {p.payer_vpa || p.user_email}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3">
+                              <p className="font-mono text-slate-800 dark:text-slate-200">{p.plan}</p>
+                              <p className="text-[11px] uppercase text-slate-500">{p.upi_app}</p>
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums">
+                              ₹{p.amount_inr}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={`font-mono font-semibold capitalize ${
+                                  p.status === 'confirmed'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : p.status === 'submitted'
+                                      ? 'text-sky-600 dark:text-sky-400'
+                                      : p.status === 'flagged'
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateUpiPayment(p.id, 'confirmed')}
+                                  className="min-h-[34px] rounded-lg border border-emerald-200 px-2.5 font-medium text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateUpiPayment(p.id, 'flagged')}
+                                  className="min-h-[34px] rounded-lg border border-rose-200 px-2.5 font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                                >
+                                  Flag
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
           )}
 
           {section === 'moderation' && (

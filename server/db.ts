@@ -144,6 +144,27 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS upi_payments (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    amount_inr INTEGER NOT NULL,
+    merchant_vpa TEXT NOT NULL,
+    merchant_name TEXT NOT NULL,
+    transaction_ref TEXT UNIQUE NOT NULL,
+    upi_app TEXT NOT NULL DEFAULT 'any_upi',
+    payer_vpa TEXT NOT NULL DEFAULT '',
+    utr_number TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    verified_at TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_upi_payments_utr
+    ON upi_payments(utr_number)
+    WHERE utr_number IS NOT NULL AND utr_number != '';
 `);
 
 export function hashSecret(secret: string): string {

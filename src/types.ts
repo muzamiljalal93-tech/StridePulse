@@ -142,6 +142,32 @@ export interface AdminUserDetail {
   recentMetrics: DailyMetric[];
 }
 
+export type UpiAppId = 'any_upi' | 'gpay' | 'phonepe' | 'paytm' | 'bhim' | 'vpa_collect';
+export type UpiPaymentStatus = 'pending' | 'submitted' | 'confirmed' | 'flagged';
+
+export interface UpiPaymentRecord {
+  id: string;
+  user_id: string;
+  plan: SubscriptionPlan;
+  amount_inr: number;
+  merchant_vpa: string;
+  merchant_name: string;
+  transaction_ref: string;
+  upi_app: UpiAppId;
+  payer_vpa: string;
+  utr_number: string | null;
+  status: UpiPaymentStatus;
+  verified_at: string | null;
+  created_at: string;
+  upi_uri?: string;
+}
+
+export interface UpiConfigResponse {
+  merchantVpa: string;
+  merchantName: string;
+  recentPayments: UpiPaymentRecord[];
+}
+
 export interface AdminOverview {
   summary: {
     total_users: number;
@@ -186,6 +212,18 @@ export interface AdminOverview {
     weekly_minutes: number;
   }>;
   recentPosts: AdminPostItem[];
+  upiMerchant: {
+    vpa: string;
+    name: string;
+    envLocked: boolean;
+  };
+  upiPayments: Array<
+    UpiPaymentRecord & {
+      user_name: string;
+      user_email: string;
+      user_handle: string;
+    }
+  >;
   systemStatus: {
     geminiConfigured: boolean;
     fitbitConfigured: boolean;

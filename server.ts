@@ -144,6 +144,69 @@ function isValidIsoDate(d: unknown): d is string {
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
 }
 
+const UPI_VPA_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9.-]{2,64}$/;
+const UPI_UTR_RE = /^[A-Z0-9]{12,22}$/;
+const VALID_UPI_APPS = ['any_upi', 'gpay', 'phonepe', 'paytm', 'bhim', 'vpa_collect'] as const;
+
+interface UpiPaymentRow {
+  id: string;
+  user_id: string;
+  plan: string;
+  amount_inr: number;
+  merchant_vpa: string;
+  merchant_name: string;
+  transaction_ref: string;
+  upi_app: string;
+  payer_vpa: string;
+  utr_number: string | null;
+  status: string;
+  verified_at: string | null;
+  created_at: string;
+}
+
+function getMerchantUpiConfig(): { vpa: string; name: string; envLocked: boolean } {
+  const envVpa = process.env.UPI_MERCHANT_VPA?.trim();
+  const envName = process.env.UPI_MERCHANT_NAME?.trim();
+  if (envVpa && UPI_VPA_RE.test(envVpa)) {
+    return {
+      vpa: envVpa,
+      name: envName || 'StridePulse',
+      envLocked: true,
+    };
+  }
+  const vpaRow = db
+    .prepare("SELECT value FROM app_settings WHERE key = 'upi_merchant_vpa'")
+    .get() as { value: string } | undefined;
+  const nameRow = db
+    .prepare("SELECT value FROM app_settings WHERE key = 'upi_merchant_name'")
+    .get() as { value: string } | undefined;
+  return {
+    vpa: vpaRow?.value && UPI_VPA_RE.test(vpaRow.value) ? vpaRow.value : 'stridepulse@upi',
+    name: nameRow?.value?.trim() || envName || 'StridePulse',
+    envLocked: false,
+  };
+}
+
+function buildUpiIntentUri(params: {
+  merchantVpa: string;
+  merchantName: string;
+  amountInr: number;
+  transactionRef: string;
+  note: string;
+}): string {
+  const query = new URLSearchParams({
+    pa: params.merchantVpa,
+    pn: params.merchantName,
+    tr: params.transactionRef,
+    tn: params.note,
+    am: params.amountInr.toFixed(2),
+    cu: 'INR',
+  })
+    .toString()
+    .replace(/\+/g, '%20');
+  return `upi://pay?${query}`;
+}
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
@@ -1332,6 +1395,158 @@ Tailor intensity, target heart rate zone, and exercise volume directly to their 
     res.json({ user: sanitizeUser(updated) });
   });
 
+  app.get('/api/payments/upi/config', requireAuth, (req: AuthedRequest, res) => {
+    const merchant = getMerchantUpiConfig();
+    const recentPayments = db
+      .prepare('SELECT * FROM upi_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 8')
+      .all(req.user!.id) as unknown as UpiPaymentRow[];
+
+    res.json({
+      merchantVpa: merchant.vpa,
+      merchantName: merchant.name,
+      recentPayments: recentPayments.map((p) => ({
+        ...p,
+        upi_uri: buildUpiIntentUri({
+          merchantVpa: p.merchant_vpa,
+          merchantName: p.merchant_name,
+          amountInr: p.amount_inr,
+          transactionRef: p.transaction_ref,
+          note: `StridePulse ${p.plan === 'pro_monthly' ? 'Pro' : 'Plus'}`,
+        }),
+      })),
+    });
+  });
+
+  app.post('/api/payments/upi/create', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const { plan, upiApp, payerVpa } = req.body ?? {};
+    if (plan !== 'plus_monthly' && plan !== 'pro_monthly') {
+      res.status(400).json({ error: 'Select Plus (₹20/mo) or Pro Coach (₹99/mo) for UPI checkout.' });
+      return;
+    }
+
+    const normalizedApp = VALID_UPI_APPS.includes(upiApp) ? upiApp : 'any_upi';
+    const trimmedPayerVpa = typeof payerVpa === 'string' ? payerVpa.trim().toLowerCase() : '';
+    if (trimmedPayerVpa && !UPI_VPA_RE.test(trimmedPayerVpa)) {
+      res.status(400).json({ error: 'Enter a valid UPI ID (e.g., name@okaxis or 9876543210@ybl).' });
+      return;
+    }
+
+    const amountInr = plan === 'pro_monthly' ? 99 : 20;
+    const merchant = getMerchantUpiConfig();
+    const id = `upi_${crypto.randomUUID().slice(0, 12)}`;
+    const transactionRef = `SP${Date.now().toString(36).toUpperCase()}${crypto
+      .randomBytes(3)
+      .toString('hex')
+      .toUpperCase()}`;
+    const nowIso = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO upi_payments (
+         id, user_id, plan, amount_inr, merchant_vpa, merchant_name,
+         transaction_ref, upi_app, payer_vpa, status, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+    ).run(
+      id,
+      user.id,
+      plan,
+      amountInr,
+      merchant.vpa,
+      merchant.name,
+      transactionRef,
+      normalizedApp,
+      trimmedPayerVpa,
+      nowIso
+    );
+
+    const created = db
+      .prepare('SELECT * FROM upi_payments WHERE id = ?')
+      .get(id) as unknown as UpiPaymentRow;
+    const upiUri = buildUpiIntentUri({
+      merchantVpa: merchant.vpa,
+      merchantName: merchant.name,
+      amountInr,
+      transactionRef,
+      note: `StridePulse ${plan === 'pro_monthly' ? 'Pro Coach' : 'Plus'} Monthly`,
+    });
+
+    res.status(201).json({
+      payment: { ...created, upi_uri: upiUri },
+      upiUri,
+    });
+  });
+
+  app.post('/api/payments/upi/verify', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const { paymentId, utrNumber, payerVpa } = req.body ?? {};
+    if (!isNonEmptyString(paymentId, 64)) {
+      res.status(400).json({ error: 'Payment session ID is required.' });
+      return;
+    }
+
+    const payment = db
+      .prepare('SELECT * FROM upi_payments WHERE id = ? AND user_id = ?')
+      .get(paymentId.trim(), user.id) as UpiPaymentRow | undefined;
+    if (!payment) {
+      res.status(404).json({ error: 'UPI payment session not found.' });
+      return;
+    }
+    if (payment.status === 'flagged') {
+      res.status(403).json({ error: 'This payment was flagged by billing review. Contact support or retry.' });
+      return;
+    }
+
+    const normalizedUtr = typeof utrNumber === 'string' ? utrNumber.trim().toUpperCase() : '';
+    if (!UPI_UTR_RE.test(normalizedUtr)) {
+      res.status(400).json({ error: 'Enter the 12-to-22 character UPI Reference / UTR number from your UPI app.' });
+      return;
+    }
+
+    const duplicate = db
+      .prepare('SELECT id FROM upi_payments WHERE utr_number = ? AND id != ?')
+      .get(normalizedUtr, payment.id);
+    if (duplicate) {
+      res.status(409).json({ error: 'This UTR / UPI reference number has already been used.' });
+      return;
+    }
+
+    const trimmedPayerVpa = typeof payerVpa === 'string' ? payerVpa.trim().toLowerCase() : payment.payer_vpa;
+    if (trimmedPayerVpa && !UPI_VPA_RE.test(trimmedPayerVpa)) {
+      res.status(400).json({ error: 'Enter a valid UPI ID (e.g., name@okaxis).' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    try {
+      db.prepare(
+        `UPDATE upi_payments
+         SET utr_number = ?, payer_vpa = ?, status = 'submitted', verified_at = ?
+         WHERE id = ? AND user_id = ?`
+      ).run(normalizedUtr, trimmedPayerVpa, nowIso, payment.id, user.id);
+    } catch {
+      res.status(409).json({ error: 'This UTR / UPI reference number has already been submitted.' });
+      return;
+    }
+
+    db.prepare('UPDATE users SET subscription_plan = ?, subscription_price_inr = ? WHERE id = ?').run(
+      payment.plan,
+      payment.amount_inr,
+      user.id
+    );
+
+    const updatedPayment = db
+      .prepare('SELECT * FROM upi_payments WHERE id = ?')
+      .get(payment.id) as unknown as UpiPaymentRow;
+    const updatedUser = db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(user.id) as unknown as UserRow;
+
+    res.json({
+      payment: updatedPayment,
+      user: sanitizeUser(updatedUser),
+    });
+  });
+
   function ensureAdminSession(req: AuthedRequest, res: Response): UserRow {
     if (req.user && req.sessionToken) {
       db.prepare('UPDATE sessions SET is_admin = 1 WHERE token = ?').run(req.sessionToken);
@@ -1476,6 +1691,16 @@ Tailor intensity, target heart rate zone, and exercise volume directly to their 
       )
       .all();
 
+    const upiPayments = db
+      .prepare(
+        `SELECT up.*, u.name AS user_name, u.email AS user_email, u.handle AS user_handle
+         FROM upi_payments up
+         JOIN users u ON u.id = up.user_id
+         ORDER BY up.created_at DESC
+         LIMIT 30`
+      )
+      .all();
+
     res.json({
       summary,
       dailyEngagement,
@@ -1483,12 +1708,77 @@ Tailor intensity, target heart rate zone, and exercise volume directly to their 
       planBreakdown,
       users,
       recentPosts,
+      upiMerchant: getMerchantUpiConfig(),
+      upiPayments,
       systemStatus: {
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
         fitbitConfigured: Boolean(process.env.FITBIT_CLIENT_ID && process.env.FITBIT_CLIENT_SECRET),
         envPasscodeActive: Boolean(process.env.ADMIN_PASSCODE?.trim()),
       },
     });
+  });
+
+  app.patch('/api/admin/upi/config', requireAdmin, (req, res) => {
+    const current = getMerchantUpiConfig();
+    if (current.envLocked) {
+      res.status(409).json({ error: 'Merchant UPI ID is locked via server UPI_MERCHANT_VPA environment variable.' });
+      return;
+    }
+    const vpa = typeof req.body?.vpa === 'string' ? req.body.vpa.trim() : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : 'StridePulse';
+    if (!UPI_VPA_RE.test(vpa)) {
+      res.status(400).json({ error: 'Enter a valid merchant UPI ID (e.g., business@okaxis or merchant@upi).' });
+      return;
+    }
+    if (!isNonEmptyString(name, 60)) {
+      res.status(400).json({ error: 'Merchant display name must be 1–60 characters.' });
+      return;
+    }
+    db.prepare(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run('upi_merchant_vpa', vpa);
+    db.prepare(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run('upi_merchant_name', name);
+
+    res.json({ ok: true, upiMerchant: getMerchantUpiConfig() });
+  });
+
+  app.patch('/api/admin/upi/payments/:id', requireAdmin, (req, res) => {
+    const paymentId = req.params.id;
+    const status = req.body?.status;
+    if (!['confirmed', 'flagged'].includes(status)) {
+      res.status(400).json({ error: 'Status must be confirmed or flagged.' });
+      return;
+    }
+    const payment = db
+      .prepare('SELECT * FROM upi_payments WHERE id = ?')
+      .get(paymentId) as UpiPaymentRow | undefined;
+    if (!payment) {
+      res.status(404).json({ error: 'UPI payment not found.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE upi_payments SET status = ?, verified_at = COALESCE(verified_at, ?) WHERE id = ?').run(
+      status,
+      nowIso,
+      paymentId
+    );
+
+    if (status === 'flagged') {
+      db.prepare("UPDATE users SET subscription_plan = 'cancelled', subscription_price_inr = 0 WHERE id = ?").run(
+        payment.user_id
+      );
+    } else if (status === 'confirmed') {
+      db.prepare('UPDATE users SET subscription_plan = ?, subscription_price_inr = ? WHERE id = ?').run(
+        payment.plan,
+        payment.amount_inr,
+        payment.user_id
+      );
+    }
+
+    res.json({ ok: true });
   });
 
   app.get('/api/admin/users/:id', requireAdmin, (req, res) => {
@@ -1558,10 +1848,101 @@ Tailor intensity, target heart rate zone, and exercise volume directly to their 
 
   // Vite Dev Middleware or Production Static Assets
   if (process.env.NODE_ENV !== 'production') {
+    const hmrDisabled = process.env.DISABLE_HMR !== 'false';
+    if (process.env.DISABLE_HMR === undefined) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: !hmrDisabled, ws: hmrDisabled ? false : undefined },
       appType: 'spa',
     });
+
+    if (hmrDisabled) {
+      // Vite 8 still injects /@vite/client and attempts a WebSocket connection on port 24678
+      // in middlewareMode even when hmr/ws are false. Provide the required client helpers without WS.
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(`
+import "/@vite/env";
+
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if ("document" in globalThis) {
+  document.querySelectorAll("style[data-vite-dev-id]").forEach((el) => {
+    sheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+}
+
+let lastInsertedStyle;
+export function updateStyle(id, content) {
+  if (linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement("style");
+    style.setAttribute("type", "text/css");
+    style.setAttribute("data-vite-dev-id", id);
+    style.textContent = content;
+    if (!lastInsertedStyle) {
+      document.head.appendChild(style);
+      setTimeout(() => {
+        lastInsertedStyle = undefined;
+      }, 0);
+    } else {
+      lastInsertedStyle.insertAdjacentElement("afterend", style);
+    }
+    lastInsertedStyle = style;
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+
+export function removeStyle(id) {
+  if (linkSheetsMap.has(id)) {
+    document
+      .querySelectorAll('link[rel="stylesheet"][data-vite-dev-id="' + CSS.escape(id) + '"]')
+      .forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    decline() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== "." && url[0] !== "/") return url;
+  const pathname = url.replace(/[?#].*$/, "");
+  const { search, hash } = new URL(url, "http://vite.dev");
+  return pathname + "?" + queryToInject + (search ? "&" + search.slice(1) : "") + (hash || "");
+}
+
+const BaseElement = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
+export class ErrorOverlay extends BaseElement {}
+`);
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');

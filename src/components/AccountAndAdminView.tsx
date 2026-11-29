@@ -268,7 +268,7 @@ export const AccountAndAdminView: React.FC<AccountAndAdminViewProps> = ({
             </button>
           </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            Subscriptions start at ₹20/month after your 30-day free trial.
+            Subscriptions start at ₹20/month after your 30-day free trial. Pay via any UPI app (GPay, PhonePe, Paytm, BHIM, or QR).
           </p>
         </div>
 
