@@ -31,7 +31,7 @@ const TRAINING_TRACKS: Array<{
     intensity: 'Moderate',
     levelLabel: 'All Levels · Strength',
     description: 'Goblet squats, kettlebell swings, and core anti-rotation holds to support running economy.',
-    image: '/src/assets/images/workout_strength_card_1795933473097.jpg',
+    image: './src/assets/images/workout_strength_card_1795933473097.jpg',
   },
   {
     title: 'Zone 2 Aerobic Endurance Ride',
@@ -40,7 +40,7 @@ const TRAINING_TRACKS: Array<{
     intensity: 'Moderate',
     levelLabel: 'Beginner–Athletic · Cardio',
     description: 'Sustained 85–92 rpm cadence targeting steady mitochondrial conditioning without joint impact.',
-    image: '/src/assets/images/workout_cardio_card_1795933473214.jpg',
+    image: './src/assets/images/workout_cardio_card_1795933473214.jpg',
   },
   {
     title: 'Thoracic & Hip Mobility Reset',
@@ -49,7 +49,7 @@ const TRAINING_TRACKS: Array<{
     intensity: 'Low',
     levelLabel: 'Recovery · Accessible',
     description: 'Gentle joint range-of-motion flow and parasympathetic breathing to lift tomorrow’s HRV.',
-    image: '/src/assets/images/workout_mobility_card_1795933473114.jpg',
+    image: './src/assets/images/workout_mobility_card_1795933473114.jpg',
   },
 ];
 

@@ -91,7 +91,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <main className="mx-auto grid max-w-6xl items-stretch gap-8 px-4 pb-16 pt-4 sm:px-6 lg:grid-cols-12">
         <section className="relative overflow-hidden rounded-3xl border border-slate-200 bg-slate-900 lg:col-span-7 dark:border-slate-800">
           <img
-            src="/src/assets/images/hero_athlete_training_1795933474036.jpg"
+            src="./src/assets/images/hero_athlete_training_1795933474036.jpg"
             alt="Runner checking smartwatch on an outdoor track at dawn"
             referrerPolicy="no-referrer"
             className="h-72 w-full object-cover lg:h-full"

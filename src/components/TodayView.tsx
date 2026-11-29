@@ -85,7 +85,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
       {/* Focal Anchor Banner */}
       <section className="relative overflow-hidden rounded-3xl border border-slate-200 bg-slate-900 dark:border-slate-800">
         <img
-          src="/src/assets/images/hero_athlete_training_1795933474036.jpg"
+          src="./src/assets/images/hero_athlete_training_1795933474036.jpg"
           alt="Athlete reviewing smartwatch training metrics"
           referrerPolicy="no-referrer"
           className="h-56 w-full object-cover sm:h-64"

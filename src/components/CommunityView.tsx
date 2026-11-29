@@ -156,7 +156,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user }) => {
                   <div className="flex items-center gap-3">
                     {post.author_avatar ? (
                       <img
-                        src={post.author_avatar}
+                        src={post.author_avatar.startsWith('/src/') ? `.${post.author_avatar}` : post.author_avatar}
                         alt={post.author_name}
                         referrerPolicy="no-referrer"
                         className="h-10 w-10 rounded-full object-cover"
@@ -264,7 +264,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user }) => {
                     </span>
                     {entry.avatar_url ? (
                       <img
-                        src={entry.avatar_url}
+                        src={entry.avatar_url.startsWith('/src/') ? `.${entry.avatar_url}` : entry.avatar_url}
                         alt={entry.name}
                         referrerPolicy="no-referrer"
                         className="h-9 w-9 rounded-full object-cover shrink-0"

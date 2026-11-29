@@ -1,3 +1,5 @@
+import { handleStaticApiRequest } from './staticBackend';
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -6,18 +8,42 @@ export class ApiError extends Error {
   }
 }
 
+function isStaticGitHubPagesHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host.endsWith('.github.io');
+}
+
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  if (isStaticGitHubPagesHost()) {
+    return handleStaticApiRequest<T>(path, options);
+  }
+
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
   headers.set('X-Requested-With', 'StridePulse');
 
-  const response = await fetch(path, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  const apiUrl = path.startsWith('/') ? `.${path}` : path;
+  let response: Response;
+  try {
+    response = await fetch(apiUrl, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch (err) {
+    if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+      return handleStaticApiRequest<T>(path, options);
+    }
+    throw err;
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  if ((response.status === 404 || response.status === 405) && !contentType.includes('application/json')) {
+    return handleStaticApiRequest<T>(path, options);
+  }
 
   const text = await response.text();
   let parsed: Record<string, unknown> = {};
