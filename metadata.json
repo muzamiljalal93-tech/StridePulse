@@ -1,0 +1,8 @@
+{
+  "name": "StridePulse",
+  "description": "Mobile-first fitness tracker with wearable telemetry, personalized workout recommendations, weekly analytics, social milestones, offline sync, and admin console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
